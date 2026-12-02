@@ -172,7 +172,7 @@ class Db:
                     """UPDATE books SET reading_file_key = %s, processing_status = 'ready',
                        processing_error = NULL, processing_version = %s,
                        cover_url = CASE WHEN %s::text IS NOT NULL THEN %s ELSE cover_url END,
-                       updated_at = NOW() WHERE gutenberg_id = %s""",
+                       updated_at = NOW() WHERE gutenberg_id = %s AND format NOT IN ('mp3', 'm4b')""",
                     (result.get("reader_key"), result.get("processor_version"),
                      result.get("cover_key"), f"/covers/gutenberg/{gutenberg_id}", gutenberg_id),
                 )
@@ -197,6 +197,34 @@ class Db:
                     result.get("title"), result.get("cover_url"),
                     json.dumps(result), book_id,
                 ),
+            )
+
+    def mark_audio_metadata_processed(self, book_id: str, source_key: str, result: dict[str, Any]) -> None:
+        with self._conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE books
+                SET processing_status = 'ready', processing_error = NULL,
+                    title = CASE WHEN gutenberg_id IS NULL AND google_id IS NULL AND isbn_13 IS NULL
+                                 THEN COALESCE(%(title)s, title) ELSE title END,
+                    author = CASE WHEN %(source_url)s::text IS NOT NULL
+                                      AND gutenberg_id IS NULL AND google_id IS NULL AND isbn_13 IS NULL
+                                  THEN COALESCE(%(author)s, author)
+                                  ELSE COALESCE(NULLIF(author, ''), %(author)s) END,
+                    narrator = COALESCE(NULLIF(narrator, ''), %(narrator)s),
+                    publisher = COALESCE(NULLIF(publisher, ''), %(publisher)s),
+                    published_year = COALESCE(published_year, %(published_year)s),
+                    isbn_13 = COALESCE(NULLIF(isbn_13, ''), %(isbn13)s),
+                    description = COALESCE(NULLIF(description, ''), %(description)s),
+                    duration_sec = COALESCE(%(duration_sec)s, duration_sec),
+                    cover_url = COALESCE(%(cover_url)s, cover_url),
+                    extracted_metadata = COALESCE(extracted_metadata, '{}'::jsonb) || %(metadata)s::jsonb,
+                    updated_at = NOW()
+                WHERE id = %(book_id)s AND file_key = %(source_key)s AND format IN ('mp3', 'm4b')
+                """,
+                {**result, "book_id": book_id, "source_key": source_key,
+                 "cover_url": result.get("cover_url"), "source_url": result.get("source_url"),
+                 "metadata": json.dumps(result)},
             )
 
     def mark_uploaded_failed(self, book_id: str, error: str) -> None:

@@ -17,6 +17,7 @@ from .documents.pipeline import process_uploaded_document
 from .gutenberg.pipeline import process_gutenberg_book
 from .jobs import IngestionJob, JobStore
 from .storage import make_storage
+from .uploaded_audio import process_uploaded_audio
 
 LOGGER = logging.getLogger(__name__)
 
@@ -34,6 +35,14 @@ def process_job(job: IngestionJob, *, db: Db, storage, work_dir: Path) -> dict:
             job.book_id, job.source_key, fmt, db=db, storage=storage, work_dir=work_dir
         )
 
+    if job.job_type == "UPLOAD_AUDIO_METADATA":
+        fmt = str(job.payload.get("format") or "").lower()
+        if not job.book_id or not job.source_key or fmt not in {"mp3", "m4b"}:
+            raise ValueError("UPLOAD_AUDIO_METADATA requires book_id, source_key and mp3/m4b format")
+        return process_uploaded_audio(
+            job.book_id, job.source_key, fmt, db=db, storage=storage, work_dir=work_dir
+        )
+
     raise ValueError(f"Unsupported ingestion job type: {job.job_type}")
 
 
@@ -48,7 +57,8 @@ def run_once(*, db: Db, storage, worker_id: str) -> bool:
         store.complete(job.id, result)
     except Exception as exc:
         LOGGER.exception("Ingestion job %s failed", job.id)
-        if job.book_id and job.job_type == "UPLOAD_DOCUMENT" and job.attempts >= job.max_attempts:
+        if (job.book_id and job.job_type in {"UPLOAD_DOCUMENT", "UPLOAD_AUDIO_METADATA"}
+                and job.attempts >= job.max_attempts):
             db.mark_uploaded_failed(job.book_id, str(exc))
         store.fail(job.id, str(exc), retry=True)
     return True
